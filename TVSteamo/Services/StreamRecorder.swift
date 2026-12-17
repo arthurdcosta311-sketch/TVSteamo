@@ -42,6 +42,31 @@ final class AudioTapContext {
         lock.unlock()
     }
 
+    /// A writer input that never received a sample makes `finishWriting` fail.
+    /// If the stream turned out to carry no usable audio, push one short block
+    /// of silence so the file closes cleanly.
+    func flushSilenceIfEmpty() {
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard framesWritten == 0,
+              let input,
+              let targetFormat,
+              input.isReadyForMoreMediaData,
+              let silence = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: 1024)
+        else { return }
+
+        silence.frameLength = 1024
+        let buffers = UnsafeMutableAudioBufferListPointer(silence.mutableAudioBufferList)
+        for buffer in buffers {
+            if let data = buffer.mData {
+                memset(data, 0, Int(buffer.mDataByteSize))
+            }
+        }
+        guard let sampleBuffer = makeSampleBuffer(from: silence, format: targetFormat) else { return }
+        input.append(sampleBuffer)
+    }
+
     // MARK: Tap callbacks
 
     func prepare(format asbd: AudioStreamBasicDescription) {
@@ -271,6 +296,11 @@ final class StreamRecorder: ObservableObject {
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
         guard let videoTrack = videoTracks.first else { throw RecorderError.noVideoTrack }
 
+        // An audio input that never receives a sample makes finishWriting fail,
+        // so only add one when the stream actually carries audio.
+        let audioTracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
+        let hasAudioTrack = audioTracks.first != nil
+
         var size = CGSize(width: 1280, height: 720)
         if let natural = try? await videoTrack.load(.naturalSize),
            natural.width >= 2, natural.height >= 2 {
@@ -329,7 +359,7 @@ final class StreamRecorder: ObservableObject {
 
         guard writer.canAdd(videoInput) else { throw RecorderError.writerUnavailable }
         writer.add(videoInput)
-        let hasAudio = writer.canAdd(audioInput)
+        let hasAudio = hasAudioTrack && writer.canAdd(audioInput)
         if hasAudio {
             writer.add(audioInput)
         }
@@ -451,20 +481,27 @@ final class StreamRecorder: ObservableObject {
 
         // Streams often deliver a size other than the one the writer was set up
         // for, so scale into the pool buffer instead of copying raw rows.
+        // Rendering onto black also fills any letterbox bars rather than
+        // leaving them as undefined memory.
         let image = CIImage(cvPixelBuffer: pixelBuffer)
         let target = CGRect(x: 0, y: 0, width: frameSize.width, height: frameSize.height)
         let scale = min(target.width / image.extent.width, target.height / image.extent.height)
-        let scaledImage = image
+        let scaledWidth = image.extent.width * scale
+        let scaledHeight = image.extent.height * scale
+        let positioned = image
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             .transformed(
                 by: CGAffineTransform(
-                    translationX: (target.width - image.extent.width * scale) / 2,
-                    y: (target.height - image.extent.height * scale) / 2
+                    translationX: (target.width - scaledWidth) / 2,
+                    y: (target.height - scaledHeight) / 2
                 )
             )
 
+        let canvas = CIImage(color: .black).cropped(to: target)
+        let composite = positioned.composited(over: canvas)
+
         ciContext.render(
-            scaledImage,
+            composite,
             to: destination,
             bounds: target,
             colorSpace: CGColorSpaceCreateDeviceRGB()
@@ -489,6 +526,7 @@ final class StreamRecorder: ObservableObject {
             weakItem.audioMix = nil
         }
 
+        tapContext?.flushSilenceIfEmpty()
         tapContext?.deactivate()
         videoInput?.markAsFinished()
         audioInput?.markAsFinished()
