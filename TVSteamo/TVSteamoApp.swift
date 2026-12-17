@@ -7,9 +7,13 @@ import SwiftUI
 
 @main
 struct TVSteamoApp: App {
+    @StateObject private var store = AppStore()
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView()
+                .environmentObject(store)
+                .preferredColorScheme(.dark)
         }
     }
 }
