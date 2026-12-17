@@ -101,7 +101,9 @@ final class AppStore: ObservableObject {
         Task {
             var imported: [Playlist] = []
             var failures: [String] = []
+            var collected: [(text: String, source: String, fallbackName: String)] = []
 
+            // Read the files off the main thread first; large folders are slow to parse.
             for url in urls {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -116,19 +118,30 @@ final class AppStore: ObservableObject {
                     }
                     for file in files {
                         do {
-                            let playlist = try importFile(at: file)
-                            imported.append(playlist)
+                            collected.append(try readPlaylist(at: file))
                         } catch {
                             failures.append("\(file.lastPathComponent): \(error.localizedDescription)")
                         }
                     }
                 } else {
                     do {
-                        let playlist = try importFile(at: url)
-                        imported.append(playlist)
+                        collected.append(try readPlaylist(at: url))
                     } catch {
                         failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
                     }
+                }
+            }
+
+            for entry in collected {
+                do {
+                    let playlist = try store(
+                        text: entry.text,
+                        source: entry.source,
+                        fallbackName: entry.fallbackName
+                    )
+                    imported.append(playlist)
+                } catch {
+                    failures.append("\(entry.source): \(error.localizedDescription)")
                 }
             }
 
@@ -171,16 +184,12 @@ final class AppStore: ObservableObject {
         }
     }
 
-    private func importFile(at url: URL) throws -> Playlist {
+    private func readPlaylist(at url: URL) throws -> (text: String, source: String, fallbackName: String) {
         let data = try Data(contentsOf: url)
         guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
             throw M3UParserError.unreadable
         }
-        return try store(
-            text: text,
-            source: url.lastPathComponent,
-            fallbackName: url.deletingPathExtension().lastPathComponent
-        )
+        return (text, url.lastPathComponent, url.deletingPathExtension().lastPathComponent)
     }
 
     /// Parses and merges a playlist into the library. Re-importing the same

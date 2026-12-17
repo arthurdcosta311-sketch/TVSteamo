@@ -79,14 +79,9 @@ enum M3UParser {
 
             if upper.hasPrefix("#EXTINF") {
                 let body = String(line.dropFirst("#EXTINF".count))
-                // Everything after the first comma is the display title.
-                let title: String
-                if let commaIndex = body.firstIndex(of: ",") {
-                    title = String(body[body.index(after: commaIndex)...])
-                        .trimmingCharacters(in: .whitespaces)
-                } else {
-                    title = ""
-                }
+                // The display title follows the first comma that is not inside
+                // a quoted attribute value, e.g. tvg-logo="http://h/a,b.png".
+                let title = titleAfterAttributes(in: body)
                 pendingName = title.isEmpty ? nil : title
                 pendingLogo = attribute(in: line, keys: ["tvg-logo", "logo"])
                 pendingGroup = attribute(in: line, keys: ["group-title", "group"])
@@ -158,6 +153,24 @@ enum M3UParser {
     }
 
     // MARK: - Helpers
+
+    /// Returns the channel title from an #EXTINF body, skipping commas that
+    /// appear inside quoted attribute values.
+    private static func titleAfterAttributes(in body: String) -> String {
+        var inQuote: Character?
+        for index in body.indices {
+            let character = body[index]
+            if let quote = inQuote {
+                if character == quote { inQuote = nil }
+            } else if character == "\"" || character == "'" {
+                inQuote = character
+            } else if character == "," {
+                return String(body[body.index(after: index)...])
+                    .trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return ""
+    }
 
     /// Reads `key="value"` or `key='value'` out of an #EXTINF line.
     private static func attribute(in line: String, keys: [String]) -> String? {
