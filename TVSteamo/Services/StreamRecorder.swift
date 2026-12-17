@@ -329,7 +329,8 @@ final class StreamRecorder: ObservableObject {
 
         guard writer.canAdd(videoInput) else { throw RecorderError.writerUnavailable }
         writer.add(videoInput)
-        if writer.canAdd(audioInput) {
+        let hasAudio = writer.canAdd(audioInput)
+        if hasAudio {
             writer.add(audioInput)
         }
 
@@ -347,7 +348,7 @@ final class StreamRecorder: ObservableObject {
         self.writer = writer
         self.videoInput = videoInput
         self.adaptor = adaptor
-        self.audioInput = writer.canAdd(audioInput) ? audioInput : nil
+        self.audioInput = hasAudio ? audioInput : nil
         self.videoOutput = output
         self.fileURL = url
         self.title = title
