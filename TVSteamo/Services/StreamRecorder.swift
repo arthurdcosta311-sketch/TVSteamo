@@ -264,7 +264,7 @@ final class StreamRecorder: ObservableObject {
 
     // MARK: Start
 
-    func start(player: AVPlayer, item: AVPlayerItem, title: String) async throws {
+    func start(item: AVPlayerItem, title: String) async throws {
         guard !isRecording else { throw RecorderError.alreadyRecording }
 
         let asset = item.asset

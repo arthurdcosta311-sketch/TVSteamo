@@ -210,7 +210,7 @@ final class PlayerEngine: NSObject, ObservableObject {
         let title = channel.name
         Task {
             do {
-                try await recorder.start(player: player, item: item, title: title)
+                try await recorder.start(item: item, title: title)
             } catch {
                 errorMessage = "Recording could not start: \(error.localizedDescription)"
             }
